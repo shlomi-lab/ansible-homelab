@@ -1,0 +1,9 @@
+---
+# Connectivity test — verifies Semaphore can reach a host over SSH
+# and that the 'ansible' user + key work end to end.
+- name: Connectivity test
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Ping all hosts
+      ansible.builtin.ping:
