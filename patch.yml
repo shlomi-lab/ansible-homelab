@@ -18,7 +18,9 @@
   tasks:
     # ---------------- Debian / Ubuntu ----------------
     - name: (Debian) Repair any interrupted dpkg state
-      ansible.builtin.command: dpkg --configure -a
+      ansible.builtin.command: dpkg --configure -a --force-confdef --force-confold
+      environment:
+        DEBIAN_FRONTEND: noninteractive
       changed_when: false
       when: ansible_os_family == "Debian"
 
@@ -31,12 +33,17 @@
     - name: (Debian) Upgrade all packages (dist-upgrade)
       ansible.builtin.apt:
         upgrade: dist
+        dpkg_options: 'force-confdef,force-confold'
+      environment:
+        DEBIAN_FRONTEND: noninteractive
       register: apt_result
       when: ansible_os_family == "Debian"
 
     - name: (Debian) Remove unused packages
       ansible.builtin.apt:
         autoremove: true
+      environment:
+        DEBIAN_FRONTEND: noninteractive
       when: ansible_os_family == "Debian"
 
     # ---------------- RHEL / Oracle / CentOS ----------------
