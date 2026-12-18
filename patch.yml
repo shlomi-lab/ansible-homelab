@@ -17,6 +17,11 @@
 
   tasks:
     # ---------------- Debian / Ubuntu ----------------
+    - name: (Debian) Repair any interrupted dpkg state
+      ansible.builtin.command: dpkg --configure -a
+      changed_when: false
+      when: ansible_os_family == "Debian"
+
     - name: (Debian) Update apt cache
       ansible.builtin.apt:
         update_cache: true
