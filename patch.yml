@@ -1,0 +1,76 @@
+---
+# patch.yml — update all packages on Linux hosts.
+# Handles Debian/Ubuntu (apt) and RHEL/Oracle (dnf).
+# Reboots ONLY if the OS says it is required AND allow_reboot is true.
+#
+# Controls:
+#   allow_reboot: true|false   -> set false to patch without ever rebooting
+#   Run with "Dry Run" in Semaphore first to preview with no changes.
+
+- name: Patch Linux hosts
+  hosts: linux
+  gather_facts: true
+  become: true
+
+  vars:
+    allow_reboot: true
+
+  tasks:
+    # ---------------- Debian / Ubuntu ----------------
+    - name: (Debian) Update apt cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_os_family == "Debian"
+
+    - name: (Debian) Upgrade all packages (dist-upgrade)
+      ansible.builtin.apt:
+        upgrade: dist
+      register: apt_result
+      when: ansible_os_family == "Debian"
+
+    - name: (Debian) Remove unused packages
+      ansible.builtin.apt:
+        autoremove: true
+      when: ansible_os_family == "Debian"
+
+    # ---------------- RHEL / Oracle / CentOS ----------------
+    - name: (RedHat) Upgrade all packages
+      ansible.builtin.dnf:
+        name: "*"
+        state: latest
+      register: dnf_result
+      when: ansible_os_family == "RedHat"
+
+    # ---------------- Reboot handling ----------------
+    - name: Check if a reboot is required (Debian)
+      ansible.builtin.stat:
+        path: /var/run/reboot-required
+      register: deb_reboot
+      when: ansible_os_family == "Debian"
+
+    - name: Check if a reboot is required (RedHat)
+      ansible.builtin.command: needs-restarting -r
+      register: rh_reboot
+      failed_when: false
+      changed_when: false
+      when: ansible_os_family == "RedHat"
+
+    - name: Reboot if required and allowed
+      ansible.builtin.reboot:
+        msg: "Reboot initiated by Ansible after patching"
+        reboot_timeout: 600
+      when: >
+        allow_reboot and (
+          (ansible_os_family == "Debian" and deb_reboot.stat.exists | default(false)) or
+          (ansible_os_family == "RedHat" and rh_reboot.rc | default(0) == 1)
+        )
+
+    - name: Report reboot status
+      ansible.builtin.debug:
+        msg: >-
+          Patching complete on {{ inventory_hostname }}.
+          Reboot {{ 'was performed' if (allow_reboot and (
+            (ansible_os_family == 'Debian' and deb_reboot.stat.exists | default(false)) or
+            (ansible_os_family == 'RedHat' and rh_reboot.rc | default(0) == 1)
+          )) else 'not needed' }}.
