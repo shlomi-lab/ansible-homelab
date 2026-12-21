@@ -1,6 +1,10 @@
 # Ansible Homelab
 
-Ansible playbooks for maintaining Linux hosts in my homelab, designed to run from Semaphore.
+![Ansible](https://img.shields.io/badge/Ansible-Automation-EE0000?logo=ansible&logoColor=white)
+![Linux](https://img.shields.io/badge/Linux-System%20Administration-FCC624?logo=linux&logoColor=black)
+![Status](https://img.shields.io/badge/Status-Active-brightgreen)
+
+**Ansible playbooks for maintaining Linux hosts in my homelab, designed to run from Semaphore.**
 
 ## Playbooks
 
@@ -14,7 +18,7 @@ Updates packages on Debian/Ubuntu (`apt`) and RHEL/Oracle/CentOS (`dnf`) hosts.
 
 - Repairs interrupted `dpkg` state before patching Debian-family hosts
 - Runs a distribution upgrade and removes unused packages on Debian/Ubuntu
-- Upgrades all packages on RedHat-family hosts
+- Upgrades all packages on Red Hat-family hosts
 - Reboots only when the operating system requires it and `allow_reboot` is `true`
 - Reports whether a reboot was performed
 
