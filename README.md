@@ -34,3 +34,7 @@ Run `patch.yml` in Semaphore Dry Run mode before a real patching run. Set `allow
 ## Safety
 
 `patch.yml` performs real package upgrades and may reboot hosts when required and allowed. Review the inventory and Dry Run output before running it against production or important homelab systems.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
