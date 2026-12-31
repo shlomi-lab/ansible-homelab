@@ -1,0 +1,28 @@
+# Managed by Ansible (deploy-splunk-uf.yml) — do not edit by hand.
+# Security-focused OS log collection. Each host picks up whatever exists:
+#  - older / non-journald hosts have the flat files below
+#  - modern Debian/Proxmox (journald) are covered by the journald input
+# Monitors for files that do not exist are simply ignored by the forwarder.
+
+[default]
+host = {{ inventory_hostname }}
+
+# ---- flat log files (older / rsyslog hosts) ----
+[monitor:///var/log/auth.log]
+sourcetype = linux_secure
+index = main
+disabled = false
+
+[monitor:///var/log/syslog]
+sourcetype = syslog
+index = main
+disabled = false
+
+[monitor:///var/log/audit/audit.log]
+sourcetype = linux_audit
+index = main
+disabled = false
+
+# ---- systemd journal (modern Debian: sshd, sudo, systemd, kernel) ----
+[journald://system]
+index = main
