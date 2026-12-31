@@ -1,0 +1,197 @@
+---
+# deploy-splunk-uf.yml — install & configure the Splunk Universal Forwarder (UF)
+# on Linux hosts, forwarding OS security logs to the indexer over S2S (9997).
+#
+# Idempotent: installs only if missing, restarts only when config changes.
+# Down/unreachable hosts are probed first and skipped (never fail the job).
+# splunk-soar (the indexer itself) is excluded — it collects its own logs.
+#
+# ---------------------------------------------------------------------------
+# PHASED ROLLOUT — run with --limit (Extra args in Semaphore):
+#   Phase 1 (VLAN 20, no firewall work):  --limit 'n8n-server,grafana,jellyfin'
+#   Phase 2 (VLAN 10, needs OPNsense rule VLAN10->VLAN20:9997): --limit 'librenms,openvas'
+#   Phase 3 (VLAN 30 kali — isolation decision): --limit 'kali-hermes'
+# Running without --limit targets every reachable, non-indexer host at once.
+#
+# REQUIRED variable (set in Semaphore, or edit the default below):
+#   uf_deb_url  -> the EXACT Splunk UF .deb URL (same one wget'd on the
+#                  Proxmox host; it contains a build hash that can't be guessed).
+# ---------------------------------------------------------------------------
+
+- name: Pre-flight — build 'uf_targets' from reachable, non-indexer hosts
+  hosts: linux:!splunk-soar
+  gather_facts: false
+  ignore_unreachable: true
+  tasks:
+    - name: Probe SSH reachability
+      ansible.builtin.wait_for_connection:
+        timeout: 10
+      register: probe
+      ignore_errors: true
+      ignore_unreachable: true
+
+    - name: Mark reachable hosts
+      ansible.builtin.group_by:
+        key: uf_targets
+      when: probe is succeeded
+
+    - name: Note skipped (unreachable) hosts
+      ansible.builtin.debug:
+        msg: "SKIPPING {{ inventory_hostname }} — unreachable (powered off / no route). Not a failure."
+      when: probe is not succeeded
+
+- name: Install & configure the Splunk Universal Forwarder
+  hosts: uf_targets
+  gather_facts: true
+  become: true
+
+  vars:
+    splunk_indexer: "192.168.20.10"
+    splunk_receiver_port: 9997
+    uf_home: /opt/splunkforwarder
+    uf_version: "10.9.0.3"
+    # >>> SET THIS (Semaphore variable or edit here) <<<
+    uf_deb_url: "PASTE_EXACT_SPLUNK_UF_DEB_URL_HERE"
+
+  handlers:
+    - name: restart uf
+      ansible.builtin.systemd:
+        name: SplunkForwarder
+        state: restarted
+
+  tasks:
+    - name: Fail early if the UF package URL was not set
+      ansible.builtin.assert:
+        that:
+          - uf_deb_url is defined
+          - "'PASTE_EXACT' not in uf_deb_url"
+        fail_msg: >-
+          Set uf_deb_url to the exact Splunk UF .deb download URL
+          (the same one wget'd on the Proxmox host).
+      run_once: true
+
+    - name: Check if the UF is already installed
+      ansible.builtin.stat:
+        path: "{{ uf_home }}/bin/splunk"
+      register: uf_bin
+
+    # -------------------- install (only if missing) --------------------
+    - name: (Debian) Wait for automatic apt/dpkg locks to be released
+      ansible.builtin.shell: |
+        timeout 300 bash -c 'while fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock >/dev/null 2>&1; do sleep 5; done'
+      changed_when: false
+      when:
+        - ansible_os_family == "Debian"
+        - not uf_bin.stat.exists
+
+    - name: Download the UF .deb
+      ansible.builtin.get_url:
+        url: "{{ uf_deb_url }}"
+        dest: "/tmp/splunkforwarder-{{ uf_version }}.deb"
+        mode: "0644"
+      when: not uf_bin.stat.exists
+
+    - name: Install the UF .deb
+      ansible.builtin.apt:
+        deb: "/tmp/splunkforwarder-{{ uf_version }}.deb"
+        lock_timeout: 300
+      when: not uf_bin.stat.exists
+
+    - name: Stop the UF if the installer auto-started it as the wrong user
+      ansible.builtin.command: "{{ uf_home }}/bin/splunk stop"
+      register: uf_stop
+      changed_when: "'stopped' in (uf_stop.stdout | lower)"
+      failed_when: false
+      when: not uf_bin.stat.exists
+
+    # -------------------- run as root (reads root-only logs e.g. audit.log 0600) --------------------
+    - name: Ensure the UF does not run as splunkfwd (run as root)
+      ansible.builtin.lineinfile:
+        path: "{{ uf_home }}/etc/splunk-launch.conf"
+        regexp: '^SPLUNK_OS_USER='
+        state: absent
+      notify: restart uf
+
+    - name: Own all UF files as root
+      ansible.builtin.file:
+        path: "{{ uf_home }}"
+        owner: root
+        group: root
+        recurse: true
+      when: not uf_bin.stat.exists
+
+    # -------------------- first-run seed (random admin pw; forwarding doesn't use it) --------------------
+    - name: Seed the UF admin password (first install only)
+      ansible.builtin.copy:
+        dest: "{{ uf_home }}/etc/system/local/user-seed.conf"
+        content: |
+          [user_info]
+          USERNAME = admin
+          PASSWORD = {{ lookup('password', '/dev/null chars=ascii_letters,digits length=24') }}
+        owner: root
+        group: root
+        mode: "0600"
+      when: not uf_bin.stat.exists
+
+    # -------------------- configuration --------------------
+    - name: Configure outputs.conf (forward to the indexer)
+      ansible.builtin.template:
+        src: templates/outputs.conf.j2
+        dest: "{{ uf_home }}/etc/system/local/outputs.conf"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: restart uf
+
+    - name: Configure inputs.conf (file monitors + journald)
+      ansible.builtin.template:
+        src: templates/inputs.conf.j2
+        dest: "{{ uf_home }}/etc/system/local/inputs.conf"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: restart uf
+
+    # -------------------- boot-start (systemd, as root) + start --------------------
+    - name: Enable boot-start under systemd as root (accepts license, creates unit)
+      ansible.builtin.command:
+        cmd: "{{ uf_home }}/bin/splunk enable boot-start -systemd-managed 1 -user root -group root --accept-license --answer-yes --no-prompt"
+      args:
+        creates: /etc/systemd/system/SplunkForwarder.service
+
+    - name: Ensure the forwarder service is enabled and running
+      ansible.builtin.systemd:
+        name: SplunkForwarder
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Apply any pending config change now (before verifying)
+      ansible.builtin.meta: flush_handlers
+
+    # -------------------- verification (the whole point) --------------------
+    - name: Verify the network path to the indexer (9997 reachable)
+      ansible.builtin.wait_for:
+        host: "{{ splunk_indexer }}"
+        port: "{{ splunk_receiver_port }}"
+        timeout: 15
+      # Fails loudly here if the firewall/route path to the indexer is broken.
+
+    - name: Give splunkd a moment to establish the S2S connection
+      ansible.builtin.pause:
+        seconds: 10
+
+    - name: Confirm the forwarder actually connected to the indexer
+      ansible.builtin.shell: |
+        set -o pipefail
+        grep -a "Connected to idx=.*{{ splunk_indexer }}:{{ splunk_receiver_port }}" \
+          "{{ uf_home }}/var/log/splunk/splunkd.log" | tail -1
+      args:
+        executable: /bin/bash
+      register: s2s
+      changed_when: false
+      failed_when: s2s.stdout == ""
+
+    - name: Report success
+      ansible.builtin.debug:
+        msg: "UF OK on {{ inventory_hostname }} -> forwarding to {{ splunk_indexer }}:{{ splunk_receiver_port }}"

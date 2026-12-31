@@ -1,0 +1,8 @@
+# Managed by Ansible (deploy-splunk-uf.yml) — do not edit by hand.
+# Forwards all data to the Splunk indexer over S2S (port 9997).
+
+[tcpout]
+defaultGroup = primary_indexers
+
+[tcpout:primary_indexers]
+server = {{ splunk_indexer }}:{{ splunk_receiver_port }}
