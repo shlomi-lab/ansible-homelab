@@ -50,8 +50,8 @@
     splunk_receiver_port: 9997
     uf_home: /opt/splunkforwarder
     uf_version: "10.9.0.3"
-    # >>> SET THIS (Semaphore variable or edit here) <<<
-    uf_deb_url: "PASTE_EXACT_SPLUNK_UF_DEB_URL_HERE"
+    # Exact .deb (build hash ea9017c935fa); override in Semaphore for a new version.
+    uf_deb_url: "https://download.splunk.com/products/universalforwarder/releases/10.9.0.3/linux/splunkforwarder-10.9.0.3-ea9017c935fa-linux-amd64.deb"
 
   handlers:
     - name: restart uf
