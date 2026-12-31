@@ -6,9 +6,35 @@
 # Controls:
 #   allow_reboot: true|false   -> set false to patch without ever rebooting
 #   Run with "Dry Run" in Semaphore first to preview with no changes.
+#
+# Down/unreachable hosts (e.g. openvas when powered off) are probed first and
+# skipped cleanly — a powered-off host is reported as skipped, never a failure,
+# so the job stays green.
+
+- name: Pre-flight — build 'reachable' group so down hosts never fail the job
+  hosts: linux
+  gather_facts: false
+  ignore_unreachable: true
+  tasks:
+    - name: Probe SSH reachability
+      ansible.builtin.wait_for_connection:
+        timeout: 10
+      register: probe
+      ignore_errors: true
+      ignore_unreachable: true
+
+    - name: Mark reachable hosts
+      ansible.builtin.group_by:
+        key: reachable
+      when: probe is succeeded
+
+    - name: Note skipped (unreachable) hosts
+      ansible.builtin.debug:
+        msg: "SKIPPING {{ inventory_hostname }} — unreachable (powered off / no route). This is not a failure."
+      when: probe is not succeeded
 
 - name: Patch Linux hosts
-  hosts: linux
+  hosts: reachable
   gather_facts: true
   become: true
 
