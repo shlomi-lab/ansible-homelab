@@ -19,7 +19,7 @@
     # ---------------- Debian / Ubuntu ----------------
     - name: (Debian) Wait for automatic apt/dpkg locks to be released
       ansible.builtin.shell: |
-        timeout 300 bash -c 'while fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock >/dev/null 2>&1; do sleep 5; done'
+        timeout 300 bash -c 'while fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock >/dev/null 2>&1; do sleep 5; done'
       changed_when: false
       when: ansible_os_family == "Debian"
 
@@ -27,7 +27,11 @@
       ansible.builtin.command: dpkg --configure -a --force-confdef --force-confold
       environment:
         DEBIAN_FRONTEND: noninteractive
-      changed_when: false
+      register: dpkg_fix
+      until: dpkg_fix.rc == 0
+      retries: 12
+      delay: 10
+      changed_when: "'Setting up' in dpkg_fix.stdout"
       when: ansible_os_family == "Debian"
 
     - name: (Debian) Update apt cache
