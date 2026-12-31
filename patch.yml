@@ -17,23 +17,35 @@
 
   tasks:
     # ---------------- Debian / Ubuntu ----------------
+    - name: (Debian) Wait for automatic apt/dpkg locks to be released
+      ansible.builtin.shell: |
+        timeout 300 bash -c 'while fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock >/dev/null 2>&1; do sleep 5; done'
+      changed_when: false
+      when: ansible_os_family == "Debian"
+
     - name: (Debian) Repair any interrupted dpkg state
       ansible.builtin.command: dpkg --configure -a --force-confdef --force-confold
       environment:
         DEBIAN_FRONTEND: noninteractive
-      changed_when: false
+      register: dpkg_fix
+      until: dpkg_fix.rc == 0
+      retries: 12
+      delay: 10
+      changed_when: "'Setting up' in dpkg_fix.stdout"
       when: ansible_os_family == "Debian"
 
     - name: (Debian) Update apt cache
       ansible.builtin.apt:
         update_cache: true
         cache_valid_time: 3600
+        lock_timeout: 300
       when: ansible_os_family == "Debian"
 
     - name: (Debian) Upgrade all packages (dist-upgrade)
       ansible.builtin.apt:
         upgrade: dist
         dpkg_options: 'force-confdef,force-confold'
+        lock_timeout: 300
       environment:
         DEBIAN_FRONTEND: noninteractive
       register: apt_result
@@ -42,6 +54,7 @@
     - name: (Debian) Remove unused packages
       ansible.builtin.apt:
         autoremove: true
+        lock_timeout: 300
       environment:
         DEBIAN_FRONTEND: noninteractive
       when: ansible_os_family == "Debian"
