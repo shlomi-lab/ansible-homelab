@@ -75,15 +75,38 @@
         path: "{{ uf_home }}/bin/splunk"
       register: uf_bin
 
-    # -------------------- install (only if missing) --------------------
+    # -------------------- logging prerequisite (ALL hosts) --------------------
+    # The UF monitors /var/log/auth.log and /var/log/syslog. On journald-only
+    # hosts (e.g. grafana, the Proxmox host) those files do not exist, so their
+    # auth events never reach the flat files the Splunk nix add-on normalizes
+    # into CIM (tag=authentication). Ensuring rsyslog runs gives every host the
+    # classic auth.log/syslog the add-on understands -> uniform CIM coverage.
     - name: (Debian) Wait for automatic apt/dpkg locks to be released
       ansible.builtin.shell: |
         timeout 300 bash -c 'while fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock >/dev/null 2>&1; do sleep 5; done'
       changed_when: false
-      when:
-        - ansible_os_family == "Debian"
-        - not uf_bin.stat.exists
+      when: ansible_os_family == "Debian"
 
+    - name: Ensure rsyslog is installed (provides auth.log/syslog for CIM)
+      ansible.builtin.apt:
+        name: rsyslog
+        state: present
+        lock_timeout: 300
+      when: ansible_os_family == "Debian"
+
+    - name: Ensure rsyslog is installed (RedHat)
+      ansible.builtin.dnf:
+        name: rsyslog
+        state: present
+      when: ansible_os_family == "RedHat"
+
+    - name: Ensure rsyslog is enabled and running
+      ansible.builtin.service:
+        name: rsyslog
+        enabled: true
+        state: started
+
+    # -------------------- install UF (only if missing) --------------------
     - name: Download the UF .deb
       ansible.builtin.get_url:
         url: "{{ uf_deb_url }}"
